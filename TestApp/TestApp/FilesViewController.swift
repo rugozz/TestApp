@@ -8,7 +8,7 @@
 import UIKit
 import UniformTypeIdentifiers
 
-class ViewController: UIViewController {
+class FilesViewController: UIViewController {
     
     // MARK: - UI Elements
     private let collectionView: UICollectionView = {
@@ -27,7 +27,7 @@ class ViewController: UIViewController {
     
     private let emptyStateLabel: UILabel = {
         let label = UILabel()
-        label.text = "Нет фотографий"
+        label.text = "Нет фотографий\nНажмите + чтобы добавить"
         label.numberOfLines = 0
         label.textAlignment = .center
         label.textColor = .secondaryLabel
@@ -38,13 +38,35 @@ class ViewController: UIViewController {
     }()
     
     // MARK: - Properties
-    private var images: [URL] = []
+    private var allImages: [URL] = []
+    private var displayedImages: [URL] = []
+    private var isAlphabeticalSort = false
     
     // MARK: - Lifecycle
     override func viewDidLoad() {
         super.viewDidLoad()
         setupUI()
+        loadSortPreference()
         loadImagesFromDocuments()
+        
+        // Подписываемся на уведомления об изменении настроек
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(settingsChanged),
+            name: NSNotification.Name("SortingPreferenceChanged"),
+            object: nil
+        )
+        
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(loadImagesFromDocuments),
+            name: NSNotification.Name("ImagesChanged"),
+            object: nil
+        )
+    }
+    
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
     
     // MARK: - Setup
@@ -52,7 +74,6 @@ class ViewController: UIViewController {
         title = "Documents"
         view.backgroundColor = .systemBackground
         
-        // Добавляем кнопку "Добавить фотографию"
         navigationItem.rightBarButtonItem = UIBarButtonItem(
             title: "Добавить фотографию",
             style: .plain,
@@ -60,7 +81,6 @@ class ViewController: UIViewController {
             action: #selector(addPhotoTapped)
         )
         
-        // Setup collection view
         view.addSubview(collectionView)
         view.addSubview(emptyStateLabel)
         
@@ -78,13 +98,31 @@ class ViewController: UIViewController {
         ])
     }
     
+    // MARK: - Sorting
+    private func loadSortPreference() {
+        isAlphabeticalSort = UserDefaults.standard.bool(forKey: "alphabeticalSort")
+        applySorting()
+    }
+    
+    private func applySorting() {
+        if isAlphabeticalSort {
+            displayedImages = allImages.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        } else {
+            displayedImages = allImages.sorted { url1, url2 in
+                let date1 = (try? url1.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date.distantPast
+                let date2 = (try? url2.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date.distantPast
+                return date1 > date2
+            }
+        }
+        collectionView.reloadData()
+    }
+    
     // MARK: - Documents Directory
     private func getDocumentsDirectory() -> URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     }
     
-
-    func loadImagesFromDocuments() {
+    @objc func loadImagesFromDocuments() {
         let documentsURL = getDocumentsDirectory()
         
         do {
@@ -94,28 +132,21 @@ class ViewController: UIViewController {
                 options: .skipsHiddenFiles
             )
             
-            // Фильтруем только изображения и сортируем по дате изменения (новые сверху)
-            images = files
-                .filter { url in
-                    let ext = url.pathExtension.lowercased()
-                    return ext == "jpg" || ext == "jpeg" || ext == "png" || ext == "heic" || ext == "gif"
-                }
-                .sorted { url1, url2 in
-                    let date1 = (try? url1.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date.distantPast
-                    let date2 = (try? url2.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date.distantPast
-                    return date1 > date2
-                }
+            allImages = files.filter { url in
+                let ext = url.pathExtension.lowercased()
+                return ext == "jpg" || ext == "jpeg" || ext == "png" || ext == "heic" || ext == "gif"
+            }
             
+            applySorting()
             updateEmptyStateVisibility()
-            collectionView.reloadData()
         } catch {
             print("Ошибка загрузки файлов: \(error)")
         }
     }
     
     private func updateEmptyStateVisibility() {
-        emptyStateLabel.isHidden = !images.isEmpty
-        collectionView.isHidden = images.isEmpty
+        emptyStateLabel.isHidden = !displayedImages.isEmpty
+        collectionView.isHidden = displayedImages.isEmpty
     }
     
     // MARK: - Save Image
@@ -143,19 +174,22 @@ class ViewController: UIViewController {
         imagePicker.mediaTypes = [UTType.image.identifier]
         present(imagePicker, animated: true)
     }
+    
+    @objc private func settingsChanged() {
+        loadSortPreference()
+    }
 }
 
 // MARK: - UICollectionViewDataSource
-extension ViewController: UICollectionViewDataSource {
+extension FilesViewController: UICollectionViewDataSource {
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        return images.count
+        return displayedImages.count
     }
     
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "ImageCell", for: indexPath) as! ImageCell
-        let imageURL = images[indexPath.item]
+        let imageURL = displayedImages[indexPath.item]
         
-        // Загружаем изображение асинхронно
         DispatchQueue.global(qos: .userInitiated).async {
             if let image = UIImage(contentsOfFile: imageURL.path) {
                 DispatchQueue.main.async {
@@ -168,22 +202,20 @@ extension ViewController: UICollectionViewDataSource {
 }
 
 // MARK: - UICollectionViewDelegate
-extension ViewController: UICollectionViewDelegate {
+extension FilesViewController: UICollectionViewDelegate {
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
         
-        // Показываем полноэкранный просмотр
         let detailVC = ImageDetailViewController()
-        detailVC.imageURL = images[indexPath.item]
-        detailVC.mainViewController = self
+        detailVC.imageURL = displayedImages[indexPath.item]
         navigationController?.pushViewController(detailVC, animated: true)
     }
 }
 
 // MARK: - UICollectionViewDelegateFlowLayout
-extension ViewController: UICollectionViewDelegateFlowLayout {
+extension FilesViewController: UICollectionViewDelegateFlowLayout {
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
-        let padding: CGFloat = 16 * 2 + 8 // левый + правый + межстрочный
+        let padding: CGFloat = 16 * 2 + 8
         let availableWidth = collectionView.frame.width - padding
         let width = availableWidth / 3
         return CGSize(width: width, height: width)
@@ -191,24 +223,16 @@ extension ViewController: UICollectionViewDelegateFlowLayout {
 }
 
 // MARK: - UIImagePickerControllerDelegate
-extension ViewController: UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+extension FilesViewController: UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey : Any]) {
         picker.dismiss(animated: true)
         
         guard let selectedImage = info[.originalImage] as? UIImage else { return }
         
-        // Сохраняем изображение
         if let savedURL = saveImageToDocuments(selectedImage) {
-            // Обновляем массив
-            images.insert(savedURL, at: 0)
-            updateEmptyStateVisibility()
-            
-            // Анимированно добавляем ячейку
-            collectionView.performBatchUpdates {
-                collectionView.insertItems(at: [IndexPath(item: 0, section: 0)])
-            }
+            loadImagesFromDocuments()
+            NotificationCenter.default.post(name: NSNotification.Name("ImagesChanged"), object: nil)
         } else {
-            // Показываем ошибку
             let alert = UIAlertController(
                 title: "Ошибка",
                 message: "Не удалось сохранить фотографию",

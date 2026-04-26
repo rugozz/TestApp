@@ -10,7 +10,7 @@ import UIKit
 class ImageDetailViewController: UIViewController {
     
     var imageURL: URL?
-    weak var mainViewController: ViewController?
+    weak var mainViewController: FilesViewController?
     
     private let scrollView: UIScrollView = {
         let scrollView = UIScrollView()

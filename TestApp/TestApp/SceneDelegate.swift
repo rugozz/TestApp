@@ -17,12 +17,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // Создаем окно с scene
         window = UIWindow(windowScene: windowScene)
         
-        // Создаем ViewController и оборачиваем в NavigationController
-        let viewController = ViewController()
-        let navigationController = UINavigationController(rootViewController: viewController)
+        // Запускаем с экрана ввода пароля (НЕ ViewController)
+        let passwordViewController = PasswordViewController()
         
         // Устанавливаем корневой контроллер
-        window?.rootViewController = navigationController
+        window?.rootViewController = passwordViewController
         window?.makeKeyAndVisible()
     }
 }
